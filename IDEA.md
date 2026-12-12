@@ -4,7 +4,7 @@
 > online meetings, and tracks the physical room key between the **Bocal**
 > (staff office) and the student who has it.
 
-Status: **Planning** · Last updated: 2026-12-10
+Status: **Phase 1 (MVP) built** · Last updated: 2026-12-11
 
 ---
 
@@ -27,6 +27,24 @@ Staff open time windows → students reserve a slot inside those windows (with a
 time limit) → the Bocal hands over the key and the platform shows publicly
 **"key is with `user_name` until HH:MM"** → the student returns the key → the
 room becomes available for the next student.
+
+## Decisions made (2026-12-11)
+
+- **Sign-in: 42 Intra OAuth only**, and only users whose *primary* campus is
+  **1337 Benguerir** (matched by name, or exactly with `FT_CAMPUS_ID`).
+- **Terminal**: everything a student or the Bocal does can also be done by
+  typing commands (`book`, `status`, `key lock`, `key unlock`…), in a terminal
+  page and a pop-up terminal on every page.
+- **Key wording**: the Bocal **locks** the key to a student when handing it over
+  (the room is locked for others) and **unlocks** it when it comes back.
+- **Runs in Docker** (PostgreSQL in dev; the full stack in production).
+- **Open source**: security is a first-class requirement (see SECURITY.md).
+- **Built early from Phase 2** (asked for "smarter, stronger, better management"):
+  automatic no-shows, strikes, automatic suspension, a Users page for the Bocal
+  and admins, and an append-only activity log of every management action.
+  A suspension also releases the student's reserved bookings in that period.
+  Staff can manage students; only admins can manage staff or change roles; there
+  is always at least one admin.
 
 ## 3. Users and roles
 
@@ -132,8 +150,14 @@ room becomes available for the next student.
 ### 5.5 Fairness and penalties (strikes)
 
 - A **strike** is added for: no-show, late key return (beyond a tolerance, e.g. 5 min).
+- **Decision (Dec 2026):** a no-show or a late key return also **suspends booking
+  right away for 30 days** by default. Admins set each length separately on the
+  Rules page (0 = strike only, max 365).
 - Strikes expire after 30 days.
-- At **3 active strikes** → booking suspended for 7 days (configurable).
+- At **3 active strikes** → booking suspended for 30 days (configurable). When both
+  rules apply, the longer suspension wins.
+- A suspended student cannot book (web or terminal); their reserved bookings,
+  including one that started but whose key was not picked up, are released.
 - Staff can remove a strike manually (e.g. valid excuse).
 - Students see their own strikes and the reason for each one.
 
@@ -199,12 +223,11 @@ the school uses.
 
 ## 7. Authentication
 
-- **Recommended:** login with the school's existing account system (if this is a
-  42-network school, use **42 Intra OAuth** — it gives us the `user_name`
-  (login), photo, and campus for free, and no passwords to store).
-- Fallback: school email + password, with email verification.
-- Roles (Staff / Admin) are assigned inside the platform by an Admin.
-- Only students from **our campus** can log in.
+- **42 Intra OAuth** only — gives the `user_name` (login), photo and campus; no
+  passwords to store.
+- Only active users whose **primary campus is 1337 Benguerir** can sign in.
+- Roles: 42 staff accounts and `STAFF_LOGINS` become Staff, `ADMIN_LOGINS`
+  become Admin; admins can change roles with the `role` terminal command.
 
 ## 8. Privacy and security
 
@@ -277,7 +300,7 @@ Notification    id, user_id, type, payload, read_at?, created_at
 
 ## 12. Open questions (to decide with the school)
 
-1. Is the school part of the 42 network (so we can use 42 Intra login)?
+1. ~~Is the school part of the 42 network?~~ **Yes — 1337 Benguerir, 42 Intra login.**
 2. How many rooms / keys today? Will more rooms be added later?
 3. Exact limits: max duration, daily limit, how far ahead students can book?
 4. What are the Bocal opening hours?

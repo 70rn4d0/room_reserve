@@ -10,38 +10,52 @@ key. The full product spec is in [IDEA.md](IDEA.md); it is the source of truth
 for features, rules, and the data model. Read it before starting any feature,
 and update it when a product decision changes.
 
-This project will be delivered to the school and published on GitHub, so code,
-commits, and docs must be clean and presentable.
+This project will be delivered to the school and **published as open source**
+on GitHub, so code, commits, and docs must be clean, presentable, and secure.
+
+@AGENTS.md — this Next.js version (16) differs from older versions: read the
+bundled docs in `node_modules/next/dist/docs/` before using a Next.js API.
 
 ## Current status
 
-Planning phase — no code yet. The stack below is the agreed recommendation;
-confirm with the user before deviating from it. When the project is scaffolded,
-replace the "Commands" section with the real commands.
+Phase 1 (MVP) is built: 42 sign-in limited to 1337 Benguerir, booking (web +
+terminal), Bocal key lock/unlock, opening hours and closures, key log, admin
+rules, TV board. From Phase 2: automatic no-shows, strikes and suspensions
+(`src/lib/strikes.ts`, `src/lib/maintenance.ts`), user management
+(`/staff/users`, `src/lib/management.ts`) and an append-only audit trail
+(`AuditEvent`). Still to do from Phase 2: notifications, extend / early return.
 
 ## Tech stack
 
-- Next.js (App Router) + TypeScript (strict mode)
-- Tailwind CSS + shadcn/ui
-- PostgreSQL + Prisma
-- Auth.js (NextAuth) — 42 Intra OAuth provider if the school is in the 42 network
-- Zod for input validation
-- Vitest (unit/integration) + Playwright (end-to-end)
-- Docker Compose for local dev (app + Postgres)
+- Next.js 16 (App Router, Turbopack, `proxy.ts` instead of middleware) + TypeScript strict
+- Tailwind CSS 4 with hand-written components in `src/components/ui` (no shadcn CLI)
+- PostgreSQL 17 + Prisma 7 (`prisma-client` generator → `src/generated/prisma`, `@prisma/adapter-pg`)
+- Custom 42 Intra OAuth2 + database sessions (`src/lib/auth/*`) — no Auth.js
+- Zod for input validation · Vitest (unit + integration against real Postgres) · Playwright
+- Docker: Postgres for dev (`docker-compose.yml`); production stack in `docker-compose.prod.yml`, driven by the `Makefile`
 
 ## Commands
 
-_To be filled in after scaffolding._ Expected:
+```
+make                           # list every command (Makefile)
+make setup                     # first time: .env, npm install, db, migrations, seed
+make dev                       # Postgres in Docker + app on http://localhost:3000
+make migration NAME=…          # after editing prisma/schema.prisma
+make test                      # Vitest — starts the db container if needed
+make check                     # lint, typecheck, tests, npm audit, build (= CI)
+npm run ft:campuses            # list 42 campus ids (needs FT_CLIENT_ID/SECRET)
 
+make init / make deploy        # production: docker-compose.prod.yml + .env.production
+make status · logs · backup · restore FILE=…   # see docs/DEPLOYMENT.md
 ```
-docker compose up -d db      # start Postgres
-npm run dev                  # start the app
-npm run lint                 # ESLint
-npm run typecheck            # tsc --noEmit
-npm test                     # Vitest
-npm run test:e2e             # Playwright
-npx prisma migrate dev       # apply migrations
-```
+
+Development uses `docker-compose.yml` (Postgres only); production uses
+`docker-compose.prod.yml` (db + migrate/seed + app + optional Caddy, project
+`room-reserve-prod`). Keep both, the Makefile and docs/DEPLOYMENT.md in sync. CI
+runs a real `make deploy`, backup and restore.
+
+Docker Desktop is installed at `D:\Docker\DockerDesktop` (data in `D:\Docker\data`).
+On Windows use `127.0.0.1`, not `localhost`, in `DATABASE_URL` (IPv6 `::1` is not forwarded).
 
 ## Domain rules (never break these)
 
@@ -62,14 +76,15 @@ key logic must keep them true, and must have tests that prove it.
 5. **Only staff change key status.** Students can never mark a key as given or
    returned.
 6. **The key audit log (`KeyEvent`) is append-only.** Never update or delete
-   rows; corrections are new `CORRECTED` events.
+   rows (a DB trigger enforces it); corrections are new events.
 7. **Booking status follows the state machine** in IDEA.md §5.3. Put all
    transitions in one module (e.g. `src/lib/booking/state.ts`); never set
    `status` directly elsewhere.
 8. **Rule changes are not retroactive.** Changing settings affects only new
    bookings.
 9. **Time:** store all timestamps in UTC (`timestamptz`); convert to the school's
-   time zone only for display. Never use the server's local time.
+   time zone (`APP_TIMEZONE`) only on the **server**, and send pre-formatted
+   labels to client components — browsers' time-zone data can differ.
 10. **Privacy:** public views show only the user's `login`. Never expose email,
     full name, or strikes on public pages.
 
@@ -82,11 +97,33 @@ key logic must keep them true, and must have tests that prove it.
   shared helper (e.g. `requireRole('STAFF')`).
 - Multi-step writes (booking + key event, cancel + notification) run in a single
   database transaction.
-- Time-based transitions (no-show, overdue, reminders) run in a scheduled job
-  that is idempotent — running it twice must not create duplicate strikes or
-  notifications.
+- Time-based transitions (no-show, overdue, reminders) run in `runMaintenance()`
+  (`src/lib/maintenance.ts`), started every minute from `src/instrumentation.ts`.
+  It must stay idempotent — running it twice, or on two servers at once, must not
+  create duplicate strikes or notifications (guard updates by current status;
+  `Strike` is unique per booking + reason).
+- Management actions (roles, suspensions, strikes, rules, hours) write an
+  `AuditEvent` in the same transaction. Like `KeyEvent`, it is append-only.
 - Configurable rules are read from the `Setting` table, with defaults in one
   file. Never hard-code limits like "60 minutes" in components.
+
+## Security rules (open-source project — never weaken these)
+
+- Every state-changing entry point checks the role on the server **and** the
+  service re-checks it (`assertRole`). Never trust the UI or the client.
+- New API routes that change state must call `isSameOrigin()` and `rateLimit()`
+  from `src/lib/security.ts`. Server actions go through `run()` in `src/app/actions.ts`.
+- Validate all input with Zod; keep raw SQL in tagged templates (`$queryRaw\`…\``),
+  never string-built. `$executeRawUnsafe` is for tests only.
+- Look up user-supplied keys with `Object.hasOwn`, never `key in obj` / `obj[key]`
+  on plain objects (`__proto__`, `constructor`).
+- Never render text taken from the URL; use fixed codes (see `login-errors.ts`).
+- No `dangerouslySetInnerHTML`. Keep the nonce CSP in `src/proxy.ts`; add new
+  external origins there deliberately.
+- The dev sign-in must stay fenced (DEV_AUTH + non-production + localhost).
+- Never log or commit secrets, tokens, or `.env`. Run `npm audit` after adding a
+  dependency; CI also runs gitleaks, Semgrep and CodeQL.
+- See SECURITY.md for the full model and the deployment checklist.
 
 ## Code style
 
@@ -109,6 +146,8 @@ key logic must keep them true, and must have tests that prove it.
 
 - Default branch: `main`. Work on feature branches (`feat/booking-calendar`,
   `fix/overdue-job`) and open pull requests.
+- CI (`.github/workflows/ci.yml`) must stay green: lint, typecheck, tests,
+  audit, build, gitleaks, Semgrep.
 - Commit messages: Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`,
   `refactor:`, `chore:`), short imperative subject line.
 - Never commit secrets: `.env*` files (except `.env.example`), OAuth client
@@ -118,8 +157,8 @@ key logic must keep them true, and must have tests that prove it.
 
 ## Working with the user
 
-- The user is building this to present to their school. Explain decisions
-  simply and briefly, and flag anything that needs the school's input (see the
+- The user is building this to present to their school (1337 Benguerir) and may
+  open-source it. Explain decisions simply and briefly, and flag anything that needs the school's input (see the
   open questions in IDEA.md §12).
 - Build in the phase order of IDEA.md §11 (MVP first). Do not start Phase 2/3
   features unless asked.
