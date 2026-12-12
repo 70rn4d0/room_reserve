@@ -4,7 +4,7 @@
 #   run     — the Next.js server (default)
 # Both run as the unprivileged `node` user.
 
-FROM node:22-alpine AS deps
+FROM node:25-alpine AS deps
 WORKDIR /app
 # The postinstall script runs `prisma generate`, which needs the schema.
 COPY package.json package-lock.json prisma.config.ts ./
@@ -18,7 +18,7 @@ RUN npm run build
 
 # One-shot database setup (see docker-compose.prod.yml): applies migrations, then
 # seeds the room, key and default hours if they don't exist yet. Safe to repeat.
-FROM node:22-alpine AS migrate
+FROM node:25-alpine AS migrate
 WORKDIR /app
 # The container's filesystem is read-only: npm may only write to /tmp.
 ENV NODE_ENV=production \
@@ -31,7 +31,7 @@ COPY --chown=node:node prisma ./prisma
 USER node
 CMD ["sh", "-c", "npx prisma migrate deploy && npx prisma db seed"]
 
-FROM node:22-alpine AS run
+FROM node:25-alpine AS run
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
