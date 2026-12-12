@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: room_reserve
+          POSTGRES_PASSWORD: room_reserve
+          POSTGRES_DB: room_reserve_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U room_reserve"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://room_reserve:room_reserve@127.0.0.1:5432/room_reserve_test
+      TEST_DATABASE_URL: postgresql://room_reserve:room_reserve@127.0.0.1:5432/room_reserve_test
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: Dependency audit
+        run: npm audit --audit-level=moderate
+      - run: npm run build
+
+  deploy:
+    name: Production deploy (Docker, Makefile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Shell scripts
+        run: shellcheck scripts/prod/*.sh
+      - name: Create .env.production (placeholder 42 credentials)
+        run: |
+          make init
+          sed -i -e 's/^FT_CLIENT_ID=.*/FT_CLIENT_ID=ci-placeholder/' -e 's/^FT_CLIENT_SECRET=.*/FT_CLIENT_SECRET=ci-placeholder/' .env.production
+      - name: make deploy
+        run: make deploy
+      - name: Backup and restore
+        run: |
+          make backup
+          make restore FILE="$(ls -1t backups/*.dump | tail -n 1)" CONFIRM=restore
+          make status
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production logs --tail=200
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git /repo --no-banner --redact --exit-code 1
+
+  sast:
+    name: Static analysis (Semgrep)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.189.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: >-
+          semgrep scan --metrics=off --error
+          --config p/owasp-top-ten --config p/typescript --config p/react
+          --config p/nextjs --config p/nodejsscan --config p/secrets --config p/dockerfile --config p/github-actions
+          --exclude package-lock.json
