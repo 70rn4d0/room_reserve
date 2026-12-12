@@ -32,3 +32,11 @@ Thumbs.db
 # misc
 *.tsbuildinfo
 next-env.d.ts
+
+# Prisma generated client
+src/generated/
+
+# local data
+.data/
+backups/
+*.dump

@@ -1,0 +1,245 @@
+// Room Reserve — database schema.
+// Invariants that Prisma cannot express (no double booking, append-only key
+// log) live in raw SQL in the migrations. See CLAUDE.md "Domain rules".
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  STUDENT
+  STAFF
+  ADMIN
+}
+
+enum KeyStatus {
+  AT_BOCAL
+  WITH_STUDENT
+  LOST
+}
+
+enum BookingStatus {
+  CONFIRMED // reserved, key not picked up yet
+  ACTIVE // key is with the student (key "locked")
+  COMPLETED // key returned to the Bocal (key "unlocked")
+  CANCELLED
+  NO_SHOW
+}
+
+enum ExceptionType {
+  CLOSED
+  OPEN
+}
+
+enum KeyAction {
+  LOCKED // key handed to a student
+  UNLOCKED // key returned to the Bocal
+  LOST
+  FOUND
+}
+
+enum StrikeReason {
+  NO_SHOW // key not picked up in time
+  LATE_RETURN // key returned after the end + tolerance
+  MANUAL // added by staff
+}
+
+enum AuditAction {
+  ROLE_CHANGED
+  SUSPENDED
+  SUSPENSION_LIFTED
+  STRIKE_ADDED
+  STRIKE_REMOVED
+  SETTINGS_CHANGED
+  HOURS_CHANGED
+  CLOSURE_ADDED
+  CLOSURE_REMOVED
+}
+
+model User {
+  id             String    @id @default(cuid())
+  ftId           Int       @unique // 42 intra user id
+  login          String    @unique
+  displayName    String
+  email          String?
+  avatarUrl      String?
+  role           Role      @default(STUDENT)
+  suspendedUntil DateTime? @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  lastLoginAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  sessions      Session[]
+  bookings      Booking[]  @relation("BookingUser")
+  cancellations Booking[]  @relation("BookingCancelledBy")
+  keysHeld      RoomKey[]
+  keyEventsAsStudent KeyEvent[] @relation("KeyEventStudent")
+  keyEventsAsStaff   KeyEvent[] @relation("KeyEventStaff")
+  strikes            Strike[]   @relation("StrikeUser")
+  strikesGiven       Strike[]   @relation("StrikeCreatedBy")
+  strikesRemoved     Strike[]   @relation("StrikeRemovedBy")
+  auditAsActor       AuditEvent[] @relation("AuditActor")
+  auditAsTarget      AuditEvent[] @relation("AuditTarget")
+}
+
+model Session {
+  id        String   @id // sha256 of the cookie token, never the token itself
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+}
+
+model Room {
+  id       String  @id @default(cuid())
+  name     String
+  location String?
+  isActive Boolean @default(true)
+
+  keys       RoomKey[]
+  rules      AvailabilityRule[]
+  exceptions AvailabilityException[]
+  bookings   Booking[]
+}
+
+model RoomKey {
+  id           String    @id @default(cuid())
+  roomId       String
+  room         Room      @relation(fields: [roomId], references: [id])
+  label        String
+  status       KeyStatus @default(AT_BOCAL)
+  holderId     String?
+  holder       User?     @relation(fields: [holderId], references: [id])
+  heldSince    DateTime? @db.Timestamptz(3)
+  bookingId    Int?      @unique // booking the key is currently out for
+  booking      Booking?  @relation(fields: [bookingId], references: [id])
+
+  events KeyEvent[]
+}
+
+/// Weekly opening hours. Minutes are counted from local midnight
+/// in the school's time zone (APP_TIMEZONE).
+model AvailabilityRule {
+  id       String @id @default(cuid())
+  roomId   String
+  room     Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  weekday  Int // 0 = Sunday … 6 = Saturday
+  startMin Int
+  endMin   Int
+
+  @@index([roomId, weekday])
+}
+
+/// One-off change for a specific local date: a closure (full day when
+/// startMin/endMin are null) or an extra opening.
+model AvailabilityException {
+  id        String        @id @default(cuid())
+  roomId    String
+  room      Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  date      String // YYYY-MM-DD, local date
+  startMin  Int?
+  endMin    Int?
+  type      ExceptionType
+  reason    String
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([roomId, date])
+}
+
+model Booking {
+  id           Int           @id @default(autoincrement()) // short ids are easy to type in the terminal
+  roomId       String
+  room         Room          @relation(fields: [roomId], references: [id])
+  userId       String
+  user         User          @relation("BookingUser", fields: [userId], references: [id])
+  startAt      DateTime      @db.Timestamptz(3)
+  endAt        DateTime      @db.Timestamptz(3)
+  /// endAt + handover buffer, fixed at creation so rule changes are not retroactive.
+  /// The no-double-booking exclusion constraint uses [startAt, bufferEndAt).
+  bufferEndAt  DateTime      @db.Timestamptz(3)
+  status       BookingStatus @default(CONFIRMED)
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  pickedUpAt   DateTime?     @db.Timestamptz(3)
+  returnedAt   DateTime?     @db.Timestamptz(3)
+  cancelledAt  DateTime?     @db.Timestamptz(3)
+  cancelledById String?
+  cancelledBy  User?         @relation("BookingCancelledBy", fields: [cancelledById], references: [id])
+  cancelReason String?
+
+  key       RoomKey?
+  keyEvents KeyEvent[]
+  strikes   Strike[]
+
+  @@index([roomId, startAt])
+  @@index([userId, startAt])
+}
+
+/// Append-only audit log of every key movement (enforced by a DB trigger).
+model KeyEvent {
+  id        Int       @id @default(autoincrement())
+  keyId     String
+  key       RoomKey   @relation(fields: [keyId], references: [id])
+  bookingId Int?
+  booking   Booking?  @relation(fields: [bookingId], references: [id])
+  action    KeyAction
+  studentId String?
+  student   User?     @relation("KeyEventStudent", fields: [studentId], references: [id])
+  staffId   String
+  staff     User      @relation("KeyEventStaff", fields: [staffId], references: [id])
+  at        DateTime  @default(now()) @db.Timestamptz(3)
+  note      String?
+
+  @@index([keyId, at])
+}
+
+/// A penalty point. Strikes expire on their own; staff can remove one (it is
+/// kept, marked as removed, so the history stays complete).
+model Strike {
+  id          Int          @id @default(autoincrement())
+  userId      String
+  user        User         @relation("StrikeUser", fields: [userId], references: [id])
+  bookingId   Int?
+  booking     Booking?     @relation(fields: [bookingId], references: [id])
+  reason      StrikeReason
+  note        String?
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime     @db.Timestamptz(3)
+  createdById String? // null = added automatically
+  createdBy   User?        @relation("StrikeCreatedBy", fields: [createdById], references: [id])
+  removedAt   DateTime?    @db.Timestamptz(3)
+  removedById String?
+  removedBy   User?        @relation("StrikeRemovedBy", fields: [removedById], references: [id])
+  removedNote String?
+
+  /// One automatic strike per booking and reason, so the scheduled job can run twice safely.
+  @@unique([bookingId, reason])
+  @@index([userId, expiresAt])
+}
+
+/// Append-only record of management actions (enforced by a DB trigger).
+model AuditEvent {
+  id       Int         @id @default(autoincrement())
+  action   AuditAction
+  actorId  String? // null = done automatically by the system
+  actor    User?       @relation("AuditActor", fields: [actorId], references: [id])
+  targetId String?
+  target   User?       @relation("AuditTarget", fields: [targetId], references: [id])
+  detail   String
+  at       DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@index([at])
+  @@index([targetId, at])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy String?
+}
