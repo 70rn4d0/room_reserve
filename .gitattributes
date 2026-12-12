@@ -1,0 +1,8 @@
+# Shell scripts, the Makefile and Docker files must keep LF line endings,
+# even when checked out on Windows: they run on Linux and in containers.
+* text=auto
+*.sh text eol=lf
+Makefile text eol=lf
+Dockerfile text eol=lf
+docker/** text eol=lf
+*.png binary

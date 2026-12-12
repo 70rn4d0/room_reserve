@@ -1,0 +1,14 @@
+# HTTPS in front of the app (enabled with COMPOSE_PROFILES=https in .env.production).
+# Caddy gets and renews a Let's Encrypt certificate for DOMAIN automatically: the
+# domain must point to this server, and ports 80 and 443 must be reachable.
+# For a school network without public access, replace the site line with
+#   {$DOMAIN} {
+#   	tls internal
+# to use Caddy's own certificate authority instead.
+
+{$DOMAIN} {
+	encode zstd gzip
+	# Caddy replaces any X-Forwarded-For sent by the client, so the app can trust
+	# it (TRUST_PROXY=true) for per-IP rate limits.
+	reverse_proxy app:3000
+}

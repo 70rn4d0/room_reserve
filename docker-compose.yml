@@ -1,0 +1,27 @@
+# Development database: PostgreSQL with the dev and test databases.
+#   make db   (or: docker compose up -d db)
+# Then run the app on your machine with `make dev`.
+#
+# Production uses docker-compose.prod.yml instead (make deploy).
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-room_reserve}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-room_reserve}
+      POSTGRES_DB: ${POSTGRES_DB:-room_reserve}
+    ports:
+      # Bound to localhost only: the database is never exposed to the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

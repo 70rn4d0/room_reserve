@@ -1,0 +1,121 @@
+# Production stack: PostgreSQL + one-shot database setup (migrations, seed) + the app,
+# and optionally Caddy for automatic HTTPS (COMPOSE_PROFILES=https).
+#
+# Use the Makefile:  make init  →  edit .env.production  →  make deploy
+# Or by hand:        docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait
+#
+# All settings come from .env.production (never committed). See .env.example.
+name: room-reserve-prod
+
+x-logging: &logging
+  # Rotate container logs so they can never fill the disk.
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+
+x-database-url: &database-url postgresql://${POSTGRES_USER:-room_reserve}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-room_reserve}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-room_reserve}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production (make init generates one)}
+      POSTGRES_DB: ${POSTGRES_DB:-room_reserve}
+    # No published port: only containers on the internal network reach the database.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 30s
+    logging: *logging
+
+  # Runs on every start: applies new migrations, then creates the room, key and
+  # default hours if the database is empty. Both steps are safe to repeat.
+  migrate:
+    image: room-reserve-migrate:latest
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [internal]
+    restart: "no"
+    <<: *hardening
+    logging: *logging
+
+  app:
+    image: room-reserve-app:latest
+    build:
+      context: .
+      target: run
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: *database-url
+    ports:
+      # Localhost only by default: put HTTPS in front (Caddy below, or your own proxy).
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    # internal: the database. public: outgoing calls to the 42 API, and the
+    # published port (which only works through the gateway network, so public
+    # must be it: Docker skips port publishing on an internal gateway).
+    networks:
+      public:
+        gw_priority: 1
+      internal: {}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    <<: *hardening
+    logging: *logging
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [public]
+    depends_on:
+      app:
+        condition: service_healthy
+    <<: *hardening
+    cap_add: [NET_BIND_SERVICE]
+    logging: *logging
+
+networks:
+  # No route to the internet: the database cannot call out, even if compromised.
+  internal:
+    internal: true
+  public:
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
