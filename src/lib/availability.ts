@@ -91,6 +91,15 @@ export function currentSlotStart(nowMinutes: number, slotMinutes: number): numbe
   return Math.floor(nowMinutes / slotMinutes) * slotMinutes;
 }
 
+/**
+ * Earliest start today for a booking of `duration`: the current slot while enough of
+ * it is left to pick up the key (`graceMinutes`), otherwise the next slot.
+ */
+export function earliestStart(nowMinutes: number, slotMinutes: number, duration: number, graceMinutes: number): number {
+  const current = currentSlotStart(nowMinutes, slotMinutes);
+  return current === nowMinutes || current + duration - nowMinutes >= graceMinutes ? current : current + slotMinutes;
+}
+
 /** Start times (aligned to the slot grid) where a booking of `duration` fits. */
 export function startTimes(free: Interval[], duration: number, slotMinutes: number): number[] {
   const out: number[] = [];

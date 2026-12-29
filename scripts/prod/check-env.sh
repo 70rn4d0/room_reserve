@@ -51,6 +51,11 @@ case ",$profiles," in
     ;;
 esac
 
+case "$app_url,$(get TRUST_PROXY)" in
+  https://*,true) ;;
+  https://*) warn "TRUST_PROXY is not true: all visitors share one sign-in limit. Set it to true if your proxy replaces X-Forwarded-For." ;;
+esac
+
 [ -n "$(get ADMIN_LOGINS)" ] || warn "ADMIN_LOGINS is empty: nobody can change the rules until someone is made admin."
 [ "$(get DEV_AUTH)" != "true" ] || warn "DEV_AUTH=true is ignored in production. Set it to false to avoid confusion."
 board=$(get BOARD_TOKEN)

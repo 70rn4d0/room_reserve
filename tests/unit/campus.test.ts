@@ -34,6 +34,11 @@ describe("campus restriction", () => {
     expect(checkCampus(profile, { campusId: 99, campusName: "Benguerir" }).ok).toBe(false);
   });
 
+  it("lets nobody in when the configured name has no usable letters", () => {
+    const profile = me({ campus: [khouribga], campus_users: [{ campus_id: 16, is_primary: true }] });
+    for (const campusName of ["بن جرير", " ", "--"]) expect(checkCampus(profile, { campusId: null, campusName }).ok).toBe(false);
+  });
+
   it("rejects inactive accounts and missing campus data", () => {
     expect(checkCampus(me({ "active?": false, campus: [benguerir] }), byName).ok).toBe(false);
     expect(checkCampus(me({ campus: [] }), byName).ok).toBe(false);

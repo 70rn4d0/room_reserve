@@ -6,6 +6,7 @@ import { z } from "zod";
 import { recordAudit } from "@/lib/audit";
 import { assertRole, hasRole } from "@/lib/auth/guard";
 import type { SessionUser } from "@/lib/auth/session";
+import { isListedAbove } from "@/lib/auth/users";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { DomainError } from "@/lib/errors";
@@ -126,6 +127,9 @@ export async function setRole(actor: Actor, login: string, role: Role, now = new
   const target = await findUserByLogin(login);
   if (target.id === actor.id) throw new DomainError("You cannot change your own role.", "SELF");
   if (target.role === role) return target;
+  if (isListedAbove(target.login, role)) {
+    throw new DomainError(`@${target.login} gets their role from ADMIN_LOGINS / STAFF_LOGINS. Remove them there and restart the app first.`, "LISTED");
+  }
 
   return db.$transaction(async (tx) => {
     // Lock the admins so two admins cannot demote each other at the same moment.

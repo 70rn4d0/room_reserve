@@ -37,8 +37,11 @@ export const LIMITS = {
   terminal: { limit: 40, windowMs: 60_000 },
   /** Data-changing actions (book, cancel, lock…) per user. */
   action: { limit: 30, windowMs: 60_000 },
-  /** Sign-in attempts per IP. */
-  auth: { limit: 20, windowMs: 5 * 60_000 },
+  // Generous on purpose: a whole campus often shares one public IP.
+  /** Redirects to 42 per IP (cheap: nothing is stored or fetched). */
+  authStart: { limit: 300, windowMs: 5 * 60_000 },
+  /** Sign-ins completed with 42 per IP (each one calls the 42 API). */
+  auth: { limit: 100, windowMs: 5 * 60_000 },
 } as const;
 
 /**
@@ -80,7 +83,11 @@ export function isSameOrigin(request: Request): boolean {
   }
 }
 
-/** True only for requests addressed to this machine (used to fence the dev sign-in). */
+/**
+ * True only for requests addressed to this machine (used to fence the dev sign-in).
+ * The Host header is chosen by the client, so this alone does not stop someone on the
+ * same network: `npm run dev` also listens on 127.0.0.1 only.
+ */
 export function isLocalRequest(request: Request): boolean {
   const host = (request.headers.get("host") ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
   return host === "localhost" || host === "127.0.0.1" || host === "::1";

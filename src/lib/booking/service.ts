@@ -46,8 +46,8 @@ export async function createBooking(actor: Actor, req: BookingRequest, now = new
 
       const { start: dayStart, end: dayEnd } = dayBounds(req.date, tz);
       const [opening, dayBookings, mineThatDay, upcoming] = await Promise.all([
-        getOpening(room.id, [req.date]).then((m) => m.get(req.date)!),
-        getDayBookings(room.id, req.date, tz),
+        getOpening(room.id, [req.date], tx).then((m) => m.get(req.date)!),
+        getDayBookings(room.id, req.date, tz, tx),
         tx.booking.findMany({
           where: { userId: actor.id, status: { in: [...LIVE_STATUSES, "COMPLETED"] }, startAt: { gte: dayStart, lt: dayEnd } },
           select: { startAt: true, endAt: true },
@@ -67,7 +67,7 @@ export async function createBooking(actor: Actor, req: BookingRequest, now = new
       if (problem) throw new DomainError(problem, "RULE");
 
       return tx.booking.create({
-        data: { roomId: room.id, userId: actor.id, startAt, endAt, bufferEndAt },
+        data: { roomId: room.id, userId: actor.id, startAt, endAt, bufferEndAt, createdAt: now },
       });
     });
   } catch (error) {
@@ -78,13 +78,13 @@ export async function createBooking(actor: Actor, req: BookingRequest, now = new
   }
 }
 
-/** Students cancel their own reserved bookings; staff can cancel any reserved booking. */
+/** Students cancel their own reserved bookings before they start (later would dodge the no-show); staff can cancel any reserved booking. */
 export async function cancelBooking(actor: Actor, bookingId: number, reason?: string, now = new Date()) {
   const booking = await db.booking.findUnique({ where: { id: bookingId } });
   const isStaff = hasRole(actor, "STAFF");
   if (!booking || (!isStaff && booking.userId !== actor.id)) throw new DomainError(`Booking #${bookingId} not found.`, "NOT_FOUND");
   assertTransition(booking.status, "CANCELLED");
-  if (!isStaff && booking.endAt <= now) throw new DomainError("This booking has already ended.");
+  if (!isStaff && booking.startAt <= now) throw new DomainError("This booking has already started. Ask the Bocal to cancel it.", "STARTED");
 
   return db.booking.update({
     where: { id: bookingId, status: "CONFIRMED" },

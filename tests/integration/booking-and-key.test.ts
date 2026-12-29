@@ -65,6 +65,23 @@ describe("booking", () => {
   });
 });
 
+describe("booking under load and after the start time", () => {
+  it("a burst larger than the connection pool does not block itself", async () => {
+    const users = await Promise.all(Array.from({ length: 20 }, (_, i) => makeUser(`student${i}`)));
+    const results = await Promise.allSettled(users.map((u, i) => createBooking(u, { date: DAY, startMin: H(9) + i * 30, durationMin: 15 }, at(8))));
+    // 09:00–18:00 has 18 half-hours; the last two requests are after closing.
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(18);
+    for (const r of results) if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "RULE" });
+  });
+
+  it("students cannot cancel once the booking has started; staff can", async () => {
+    const [alice, staff] = await Promise.all([makeUser("alice"), makeUser("bocal", "STAFF")]);
+    const b = await createBooking(alice, { date: DAY, startMin: H(14), durationMin: 30 }, at(8));
+    await expect(cancelBooking(alice, b.id, undefined, at(14))).rejects.toMatchObject({ code: "STARTED" });
+    expect((await cancelBooking(staff, b.id, undefined, at(14, 1))).status).toBe("CANCELLED");
+  });
+});
+
 describe("key lock / unlock", () => {
   it("runs the full flow: book → lock → in use → unlock → free", async () => {
     const [alice, staff] = await Promise.all([makeUser("alice"), makeUser("bocal", "STAFF")]);

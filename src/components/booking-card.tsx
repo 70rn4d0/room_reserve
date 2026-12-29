@@ -15,6 +15,8 @@ export type BookingView = {
   duration: string;
   status: string;
   overdue?: boolean;
+  /** Students can cancel until the start time. */
+  canCancel: boolean;
   startsInMinutes: number;
 };
 
@@ -22,7 +24,6 @@ export type BookingView = {
 export function BookingCard({ booking, highlight = false }: { booking: BookingView; highlight?: boolean }) {
   const { run, isBusy } = useAction();
   const b = booking;
-  const canCancel = b.status === "CONFIRMED";
 
   let step: { icon: React.ReactNode; text: React.ReactNode; tone: string } | null = null;
   if (b.status === "CONFIRMED") {
@@ -60,7 +61,7 @@ export function BookingCard({ booking, highlight = false }: { booking: BookingVi
           {step.text}
         </p>
       )}
-      {canCancel && (
+      {b.canCancel && (
         <div className="mt-3 flex justify-end">
           <Button
             variant="ghost"

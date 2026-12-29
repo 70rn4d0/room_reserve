@@ -1,7 +1,7 @@
 // Pure booking-rule validation. The server always calls this before writing;
 // the database exclusion constraint is the final guard against double booking.
 
-import { fitsIn, freeIntervals, currentSlotStart, type Interval } from "@/lib/availability";
+import { currentSlotStart, earliestStart, fitsIn, freeIntervals, type Interval } from "@/lib/availability";
 import type { BookingSettings } from "@/lib/settings-defaults";
 import { daysBetween, formatDuration, formatMinutes, type LocalParts } from "@/lib/time";
 
@@ -44,6 +44,9 @@ export function checkBooking(req: BookingRequest, ctx: BookingContext): string |
       : `You can book at most ${s.bookingHorizonDays} day${s.bookingHorizonDays > 1 ? "s" : ""} ahead.`;
   }
   if (dayOffset === 0 && req.startMin < currentSlotStart(now.minutes, s.slotMinutes)) return "That time has already passed.";
+  if (dayOffset === 0 && req.startMin < earliestStart(now.minutes, s.slotMinutes, req.durationMin, s.pickupGraceMinutes)) {
+    return "Too little of that slot is left to pick up the key. Book longer or choose the next slot.";
+  }
 
   if (ctx.closedReason) return `The room is closed that day: ${ctx.closedReason}.`;
   const interval = { start: req.startMin, end };

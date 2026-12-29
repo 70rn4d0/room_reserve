@@ -73,8 +73,8 @@ Run `make` to see every command. Without make, the same steps are
 `npx prisma migrate deploy`, `npm run db:seed`, `npm run dev`.
 
 With `DEV_AUTH=true` the login page shows a **development sign-in** (any login,
-any role) so you can try everything before the 42 app exists. It only works on
-`localhost` and never in a production build.
+any role) so you can try everything before the 42 app exists. The dev
+server only listens on `127.0.0.1`, and this sign-in never exists in a production build.
 
 ### Connect 42 sign-in
 
