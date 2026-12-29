@@ -1,6 +1,6 @@
 import "server-only";
 import { openingFor, type DayOpening, type Interval } from "@/lib/availability";
-import { db } from "@/lib/db";
+import { db, type Tx } from "@/lib/db";
 import { DomainError } from "@/lib/errors";
 import { LIVE_STATUSES } from "@/lib/booking/state";
 import { addDays, fromLocal, weekdayOf } from "@/lib/time";
@@ -21,10 +21,11 @@ export function minutesInDay(instant: Date, dayStart: Date): number {
   return Math.round((instant.getTime() - dayStart.getTime()) / 60_000);
 }
 
-export async function getOpening(roomId: string, dates: string[]): Promise<Map<string, DayOpening>> {
+/** Inside a transaction, pass it as `client`: a second connection could exhaust the pool. */
+export async function getOpening(roomId: string, dates: string[], client: Tx = db): Promise<Map<string, DayOpening>> {
   const [rules, exceptions] = await Promise.all([
-    db.availabilityRule.findMany({ where: { roomId } }),
-    db.availabilityException.findMany({ where: { roomId, date: { in: dates } } }),
+    client.availabilityRule.findMany({ where: { roomId } }),
+    client.availabilityException.findMany({ where: { roomId, date: { in: dates } } }),
   ]);
   return new Map(dates.map((d) => [d, openingFor(d, weekdayOf(d), rules, exceptions)]));
 }
@@ -40,10 +41,10 @@ export type DayBooking = {
   bufferEnd: number;
 };
 
-/** Live bookings of a local day, in local minutes. */
-export async function getDayBookings(roomId: string, date: string, timeZone: string): Promise<DayBooking[]> {
+/** Live bookings of a local day, in local minutes. Pass the transaction as `client` when inside one. */
+export async function getDayBookings(roomId: string, date: string, timeZone: string, client: Tx = db): Promise<DayBooking[]> {
   const { start, end } = dayBounds(date, timeZone);
-  const rows = await db.booking.findMany({
+  const rows = await client.booking.findMany({
     where: { roomId, status: { in: LIVE_STATUSES }, startAt: { lt: end }, bufferEndAt: { gt: start } },
     include: { user: { select: { login: true, avatarUrl: true } } },
     orderBy: { startAt: "asc" },

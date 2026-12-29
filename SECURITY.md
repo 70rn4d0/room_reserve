@@ -16,7 +16,7 @@ Only the latest version on `main` receives security fixes.
 
 | Area | Protection |
 |------|------------|
-| Sign-in | 42 Intra OAuth2 only, with a random `state` checked in constant time. Only active users whose **primary** campus is 1337 Benguerir are accepted. The dev sign-in requires `DEV_AUTH=true`, a non-production build, **and** a request to `localhost`. |
+| Sign-in | 42 Intra OAuth2 only, with a random `state` checked in constant time. Only active users whose **primary** campus is 1337 Benguerir are accepted. The dev sign-in requires `DEV_AUTH=true`, a non-production build, **and** a request to `localhost`; the dev server listens on `127.0.0.1` only (never use `-H 0.0.0.0` with `DEV_AUTH=true`). |
 | Sessions | 256-bit random tokens; only their SHA-256 hash is stored. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` + `__Host-` prefixed when served over HTTPS. 7-day expiry, removed on sign-out. |
 | Authorization | Every server action, API route and service re-checks the role on the server (`requireUser`, `assertRole`). Students can only cancel their own bookings; only staff can lock/unlock the key. Staff can manage students only; only admins can manage staff or change roles; nobody can change their own account; the last admin cannot be demoted. |
 | CSRF | Server Actions use Next.js origin checks; API routes that change state reject requests whose `Origin`/`Referer` is not this site. |

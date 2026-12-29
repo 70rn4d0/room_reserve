@@ -14,9 +14,10 @@ export async function runMaintenance(now = new Date()): Promise<MaintenanceResul
   const settings = await getSettings();
   const graceCutoff = new Date(now.getTime() - settings.pickupGraceMinutes * 60_000);
 
-  // Key never picked up: past the grace period, or the booking already ended.
+  // Key never picked up: past the grace period, or the booking already ended. The grace
+  // period of a slot booked after it started runs from the moment it was booked.
   const due = await db.booking.findMany({
-    where: { status: "CONFIRMED", OR: [{ startAt: { lte: graceCutoff } }, { endAt: { lte: now } }] },
+    where: { status: "CONFIRMED", OR: [{ startAt: { lte: graceCutoff }, createdAt: { lte: graceCutoff } }, { endAt: { lte: now } }] },
     select: { id: true, userId: true },
     orderBy: { startAt: "asc" },
     take: 200,

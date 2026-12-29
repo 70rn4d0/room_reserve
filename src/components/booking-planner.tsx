@@ -9,7 +9,7 @@ import { useAction } from "@/components/use-action";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/components/ui/cn";
-import { currentSlotStart, freeIntervals, startTimes, type Interval } from "@/lib/availability";
+import { earliestStart, freeIntervals, startTimes, type Interval } from "@/lib/availability";
 import type { BookingSettings } from "@/lib/settings-defaults";
 import { formatDateRelative, formatDuration, formatMinutes } from "@/lib/time";
 
@@ -48,7 +48,8 @@ export function BookingPlanner({ days, today, nowMinutes, settings, minutesLeftB
 
   const day = days.find((d) => d.date === date)!;
   const minutesLeft = minutesLeftByDate[date] ?? settings.maxMinutesPerDay;
-  const notBefore = date === today ? currentSlotStart(nowMinutes, settings.slotMinutes) : null;
+  const earliest = (minutes: number) => earliestStart(nowMinutes, settings.slotMinutes, minutes, settings.pickupGraceMinutes);
+  const notBefore = date === today ? earliest(duration) : null;
   const free = freeIntervals(day.windows, day.busy, settings.bufferMinutes, notBefore);
   const starts = startTimes(free, duration, settings.slotMinutes);
   // Every grid time inside opening hours, so taken ones can be shown too.
@@ -108,7 +109,7 @@ export function BookingPlanner({ days, today, nowMinutes, settings, minutesLeftB
                 >
                   <span className={cn("text-xs", active ? "text-brand" : "text-muted")}>{formatDateRelative(d.date, today).split(" ")[0]}</span>
                   <span className="text-xl font-semibold">{Number(dd)}</span>
-                  <span className="text-[10px] text-faint">{closed ? "closed" : `${startTimes(freeIntervals(d.windows, d.busy, settings.bufferMinutes, d.date === today ? currentSlotStart(nowMinutes, settings.slotMinutes) : null), settings.minDurationMinutes, settings.slotMinutes).length ? "free" : "full"}`}</span>
+                  <span className="text-[10px] text-faint">{closed ? "closed" : `${startTimes(freeIntervals(d.windows, d.busy, settings.bufferMinutes, d.date === today ? earliest(settings.minDurationMinutes) : null), settings.minDurationMinutes, settings.slotMinutes).length ? "free" : "full"}`}</span>
                 </button>
               );
             })}

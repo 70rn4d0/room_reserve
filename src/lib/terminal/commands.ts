@@ -1,5 +1,5 @@
 import "server-only";
-import { currentSlotStart, freeIntervals, startTimes, type Interval } from "@/lib/availability";
+import { earliestStart, freeIntervals, startTimes, type Interval } from "@/lib/availability";
 import { hasRole } from "@/lib/auth/guard";
 import type { SessionUser } from "@/lib/auth/session";
 import { cancelBooking, createBooking, listBookingsOfDay, listUpcomingForUser, markNoShow } from "@/lib/booking/service";
@@ -125,7 +125,7 @@ const slots: Handler = async (args, ctx) => {
   const header: Line = [t.head(`${formatDateRelative(date, ctx.today)}`), t.muted(` · open ${ranges(opening.windows)}`)];
   if (opening.closedReason) return out(header, [t.warn("Closed: "), t.plain(opening.closedReason)]);
   const bookings = await getDayBookings(room.id, date, env.timeZone);
-  const notBefore = date === ctx.today ? currentSlotStart(toLocal(ctx.now, env.timeZone).minutes, settings.slotMinutes) : null;
+  const notBefore = date === ctx.today ? earliestStart(toLocal(ctx.now, env.timeZone).minutes, settings.slotMinutes, duration, settings.pickupGraceMinutes) : null;
   const free = freeIntervals(opening.windows, busyOf(bookings), settings.bufferMinutes, notBefore);
   const starts = startTimes(free, duration, settings.slotMinutes);
   const lines: Line[] = [header];

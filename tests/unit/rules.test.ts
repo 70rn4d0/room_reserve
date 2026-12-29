@@ -38,6 +38,18 @@ describe("checkBooking", () => {
     expect(checkBooking(req(H(14), 30), at1407)).toBeNull(); // current slot is allowed
   });
 
+  it("refuses a slot that already started when too little is left to pick up the key", () => {
+    const now = (m: number) => ctx({ now: { date: "2026-12-14", minutes: H(14, m), weekday: 1 } });
+    expect(checkBooking(req(H(14), 15), now(0))).toBeNull();
+    expect(checkBooking(req(H(14), 15), now(5))).toBeNull(); // exactly the 10 min grace left
+    expect(checkBooking(req(H(14), 15), now(6))).toMatch(/Too little/);
+    expect(checkBooking(req(H(14), 30), now(12))).toBeNull();
+    // A grace period longer than the booking never blocks a slot that starts now or later.
+    const longGrace = { settings: { ...DEFAULT_SETTINGS, pickupGraceMinutes: 120 } };
+    expect(checkBooking(req(H(14), 30), { ...now(0), ...longGrace })).toBeNull();
+    expect(checkBooking(req(H(14, 15), 30), { ...now(6), ...longGrace })).toBeNull();
+  });
+
   it("must fit in opening hours and the booking must end before closing", () => {
     expect(checkBooking(req(H(8, 30), 30), ctx())).toMatch(/not open/);
     expect(checkBooking(req(H(17, 30), 60), ctx())).toMatch(/not open/);

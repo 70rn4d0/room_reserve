@@ -42,10 +42,9 @@ export function checkCampus(me: FtMe, rule: CampusRule): CampusCheck {
   if (me["active?"] === false) return { ok: false, code: "inactive", reason: "Your 42 account is not active." };
   const campus = primaryCampus(me);
   if (!campus) return { ok: false, code: "nocampus", reason: "We could not find your primary campus on your 42 profile." };
-  const matches =
-    rule.campusId !== null
-      ? campus.id === rule.campusId
-      : normalizeCampusName(campus.name).includes(normalizeCampusName(rule.campusName));
+  const wanted = normalizeCampusName(rule.campusName);
+  // An empty name (e.g. FT_CAMPUS_NAME in Arabic letters) is part of every name: let nobody in instead.
+  const matches = rule.campusId !== null ? campus.id === rule.campusId : wanted !== "" && normalizeCampusName(campus.name).includes(wanted);
   if (!matches) return { ok: false, code: "campus", reason: `This platform is only for 1337 ${rule.campusName} students. Your campus is ${campus.name}.` };
   return { ok: true, campus };
 }

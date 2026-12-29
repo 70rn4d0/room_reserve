@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentSlotStart, freeIntervals, normalize, openingFor, startTimes, subtract, type DateException } from "@/lib/availability";
+import { currentSlotStart, earliestStart, freeIntervals, normalize, openingFor, startTimes, subtract, type DateException } from "@/lib/availability";
 
 const H = (h: number, m = 0) => h * 60 + m;
 const rules = [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startMin: H(9), endMin: H(18) }));
@@ -61,6 +61,13 @@ describe("free slots", () => {
   it("aligns start times to the slot grid", () => {
     const free = [{ start: H(11, 5), end: H(12) }];
     expect(startTimes(free, 30, 15)).toEqual([H(11, 15), H(11, 30)]);
+  });
+
+  it("offers the current slot only while there is time to pick up the key", () => {
+    expect(earliestStart(H(14), 15, 15, 10)).toBe(H(14));
+    expect(earliestStart(H(14, 5), 15, 15, 10)).toBe(H(14));
+    expect(earliestStart(H(14, 6), 15, 15, 10)).toBe(H(14, 15));
+    expect(earliestStart(H(14, 12), 15, 30, 10)).toBe(H(14));
   });
 
   it("does not offer past times today, but allows the current slot", () => {

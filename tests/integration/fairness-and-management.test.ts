@@ -1,7 +1,7 @@
 // Strikes, automatic no-shows, suspensions, user management and the audit trail.
 // Runs against the real Postgres test database (docker compose up -d db).
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { syncConfiguredRoles } from "@/lib/auth/users";
+import { syncConfiguredRoles, upsertFtUser } from "@/lib/auth/users";
 import { createBooking } from "@/lib/booking/service";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -42,6 +42,14 @@ describe("automatic no-show", () => {
     // The freed time can be booked again by someone else.
     const bob = await makeUser("bob");
     await expect(createBooking(bob, { date: DAY, startMin: H(10, 15), durationMin: 15 }, at(10, 12))).resolves.toBeTruthy();
+  });
+
+  it("a slot booked after it started gets the full grace period from the moment it was booked", async () => {
+    const alice = await makeUser("alice");
+    await createBooking(alice, { date: DAY, startMin: H(10), durationMin: 30 }, at(10, 12));
+    expect((await runMaintenance(at(10, 13))).noShows).toBe(0);
+    expect((await runMaintenance(at(10, 21))).noShows).toBe(0);
+    expect((await runMaintenance(at(10, 22))).noShows).toBe(1);
   });
 
   it("never both hands over the key and marks a no-show (race with the Bocal)", async () => {
@@ -227,6 +235,46 @@ describe("roles from ADMIN_LOGINS / STAFF_LOGINS", () => {
     } finally {
       env.adminLogins.splice(0, Infinity, ...saved.admin);
       env.staffLogins.splice(0, Infinity, ...saved.staff);
+    }
+  });
+});
+
+describe("roles at sign-in", () => {
+  const profile = (login: string, id: number, staff = false) => ({ id, login, "staff?": staff });
+  const roleEvents = (targetId: string) => db.auditEvent.findMany({ where: { action: "ROLE_CHANGED", targetId }, orderBy: { id: "asc" } });
+
+  it("42 staff become staff once, on the record, and an admin's demotion sticks", async () => {
+    const admin = await makeUser("boss", "ADMIN");
+    const user = await upsertFtUser(profile("teacher", 9001, true), at(9));
+    expect(user.role).toBe("STAFF");
+    expect(await roleEvents(user.id)).toMatchObject([{ actorId: null, detail: "student → staff (from 42 staff account)" }]);
+    await setRole(admin, "teacher", "STUDENT", at(10));
+    expect((await upsertFtUser(profile("teacher", 9001, true), at(11))).role).toBe("STUDENT");
+    expect(await roleEvents(user.id)).toHaveLength(2);
+  });
+
+  it("an existing student who becomes 42 staff is promoted, and ordinary sign-ins change nothing", async () => {
+    const user = await upsertFtUser(profile("erin", 9002), at(9));
+    expect(user.role).toBe("STUDENT");
+    expect(await roleEvents(user.id)).toHaveLength(0);
+    expect((await upsertFtUser(profile("erin", 9002, true), at(10))).role).toBe("STAFF");
+    expect((await upsertFtUser(profile("erin", 9002), at(11))).role).toBe("STAFF");
+    expect(await roleEvents(user.id)).toHaveLength(1);
+  });
+
+  it("refuses a demotion that ADMIN_LOGINS would undo", async () => {
+    const saved = [...env.adminLogins];
+    env.adminLogins.splice(0, Infinity, "carol");
+    try {
+      const admin = await makeUser("boss", "ADMIN");
+      const carol = await upsertFtUser(profile("carol", 9003), at(9));
+      expect(carol.role).toBe("ADMIN");
+      expect(await roleEvents(carol.id)).toMatchObject([{ detail: "student → admin (from ADMIN_LOGINS)" }]);
+      await expect(setRole(admin, "carol", "STUDENT", at(10))).rejects.toMatchObject({ code: "LISTED" });
+      env.adminLogins.splice(0, Infinity);
+      expect((await setRole(admin, "carol", "STUDENT", at(11))).role).toBe("STUDENT");
+    } finally {
+      env.adminLogins.splice(0, Infinity, ...saved);
     }
   });
 });

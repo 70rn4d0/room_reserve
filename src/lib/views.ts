@@ -20,6 +20,7 @@ export function toBookingView(b: Omit<BookingRow, "userId" | "user">, now: Date)
     duration: formatDuration(Math.round((b.endAt.getTime() - b.startAt.getTime()) / 60_000)),
     status: b.status,
     overdue: b.status === "ACTIVE" && now > b.endAt,
+    canCancel: b.status === "CONFIRMED" && b.startAt > now,
     startsInMinutes: Math.round((b.startAt.getTime() - now.getTime()) / 60_000),
   };
 }

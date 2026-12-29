@@ -23,6 +23,14 @@ function hash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/**
+ * Removes a cookie in the browser. A plain `cookies().delete()` sends no `Secure`
+ * attribute, and browsers ignore any `__Host-` cookie header without it.
+ */
+export function expiredCookie(name: string) {
+  return { name, value: "", httpOnly: true, secure: env.secureCookies, sameSite: "lax", path: "/", expires: new Date(0) } as const;
+}
+
 /** Creates a session row and sets the cookie. Only the token's hash is stored. */
 export async function createSession(userId: string): Promise<void> {
   const token = randomBytes(32).toString("base64url");
@@ -55,5 +63,5 @@ export async function destroySession(): Promise<void> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (token) await db.session.deleteMany({ where: { id: hash(token) } });
-  store.delete(SESSION_COOKIE);
+  store.set(expiredCookie(SESSION_COOKIE));
 }

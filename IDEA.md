@@ -104,8 +104,8 @@ room becomes available for the next student.
 | Booking horizon | 7 days ahead | Fair for everyone, plans stay realistic |
 | Minimum notice | 0 min (can book "now" if free) | Useful for urgent calls |
 | Buffer between bookings | 5 min | Time to return / hand over the key |
-| Pickup grace period | 10 min | After this, booking becomes a **no-show** and the slot is freed |
-| Cancel deadline | Any time before start | Cancelling early frees the slot for others |
+| Pickup grace period | 10 min | After this, booking becomes a **no-show** and the slot is freed. For a slot booked after it started, it runs from the booking time, and at least this much of the slot must be left |
+| Cancel deadline | Any time before start | Cancelling early frees the slot for others. After the start, only staff can cancel |
 
 ### 5.3 Booking lifecycle (state machine)
 

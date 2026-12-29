@@ -7,12 +7,16 @@ import type { Role, User } from "@/generated/prisma/client";
 
 const RANK: Record<Role, number> = { STUDENT: 0, STAFF: 1, ADMIN: 2 };
 
-/** Role granted by configuration: ADMIN_LOGINS, STAFF_LOGINS, or the 42 staff flag. */
-export function configuredRole(login: string, isFtStaff: boolean): Role {
+/** Role granted by ADMIN_LOGINS / STAFF_LOGINS. */
+export function listedRole(login: string): Role {
   const l = login.toLowerCase();
   if (env.adminLogins.includes(l)) return "ADMIN";
-  if (env.staffLogins.includes(l) || isFtStaff) return "STAFF";
-  return "STUDENT";
+  return env.staffLogins.includes(l) ? "STAFF" : "STUDENT";
+}
+
+/** True when the lists give `login` more than `role`: a demotion would be undone at the next sign-in. */
+export function isListedAbove(login: string, role: Role): boolean {
+  return RANK[listedRole(login)] > RANK[role];
 }
 
 /** Only 42's own image CDN is trusted for profile photos. */
@@ -26,21 +30,48 @@ export function safeAvatarUrl(url: string | null | undefined): string | null {
   }
 }
 
-/** Creates or refreshes the local user from a 42 profile. Never lowers a role set in the app. */
-export async function upsertFtUser(me: FtMe): Promise<User> {
+/**
+ * Creates or refreshes the local user from a 42 profile. Never lowers a role set in
+ * the app. The 42 staff flag stops counting once an admin has chosen a role by hand;
+ * the login lists always win. Every role given here is written to the audit trail.
+ */
+export async function upsertFtUser(me: FtMe, now = new Date()): Promise<User> {
   const login = me.login.toLowerCase();
-  const fromConfig = configuredRole(login, me["staff?"] === true);
   const profile = {
     login,
     displayName: me.usual_full_name || me.displayname || login,
     email: me.email ?? null,
     avatarUrl: safeAvatarUrl(me.image?.versions?.medium ?? me.image?.link),
-    lastLoginAt: new Date(),
+    lastLoginAt: now,
   };
-  const existing = await db.user.findUnique({ where: { ftId: me.id } });
-  if (!existing) return db.user.create({ data: { ftId: me.id, role: fromConfig, ...profile } });
-  const role = RANK[fromConfig] > RANK[existing.role] ? fromConfig : existing.role;
-  return db.user.update({ where: { id: existing.id }, data: { ...profile, role } });
+  return db.$transaction(async (tx) => {
+    // Locked, so a role change by an admin at the same moment is not overwritten.
+    await tx.$queryRaw`SELECT id FROM "User" WHERE "ftId" = ${me.id} FOR UPDATE`;
+    const existing = await tx.user.findUnique({ where: { ftId: me.id } });
+    const before: Role = existing?.role ?? "STUDENT";
+
+    let role = before;
+    let source = "";
+    const listed = listedRole(login);
+    if (RANK[listed] > RANK[role]) {
+      role = listed;
+      source = listed === "ADMIN" ? "ADMIN_LOGINS" : "STAFF_LOGINS";
+    } else if (me["staff?"] === true && role === "STUDENT") {
+      const chosenByAdmin = existing && (await tx.auditEvent.findFirst({ where: { action: "ROLE_CHANGED", targetId: existing.id, actorId: { not: null } }, select: { id: true } }));
+      if (!chosenByAdmin) {
+        role = "STAFF";
+        source = "42 staff account";
+      }
+    }
+
+    const user = existing
+      ? await tx.user.update({ where: { id: existing.id }, data: { ...profile, role } })
+      : await tx.user.create({ data: { ftId: me.id, role, ...profile } });
+    if (role !== before) {
+      await recordAudit(tx, { action: "ROLE_CHANGED", targetId: user.id, detail: `${before.toLowerCase()} → ${role.toLowerCase()} (from ${source})`, at: now });
+    }
+    return user;
+  });
 }
 
 /**
